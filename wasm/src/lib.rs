@@ -438,8 +438,8 @@ impl State{
     }
 
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
-    pub fn encode_store(&self) -> String{
-        serde_json::to_string(&self).unwrap()
+    pub fn encode_store(&self) -> Result<String, String>{
+        serde_json::to_string(&self).map_err(|e| format!("Could not encode state: {e}"))
     }
 
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
@@ -666,6 +666,8 @@ pub fn test(){
     let mut state = State::load_example("roa").unwrap();
 
     state.get_nodes();
+    state.encode_store().unwrap();
+    
     println!("{}", state.tree.encode_b64());
 }
 
