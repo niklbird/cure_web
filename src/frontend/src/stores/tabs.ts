@@ -7,6 +7,7 @@ import { State } from '@/rust/cure_web'
 import type {
     TreeNode,
     NodeAddPayload,
+    NodeAddDerPayload,
     NodeChangePayload,
     NodeUpdatePayload,
     NodeRemovePayload,
@@ -46,6 +47,7 @@ export interface ParseError {
 type MutationName =
     | 'stateSet'
     | 'nodeAdded'
+    | 'nodeAddedDer'
     | 'nodeMoved'
     | 'nodeChanged'
     | 'nodeUpdated'
@@ -54,6 +56,7 @@ type MutationName =
 type MutationContext =
     | StateSetPayload
     | NodeAddPayload
+    | NodeAddDerPayload
     | NodeChangePayload
     | NodeUpdatePayload
     | NodeRemovePayload
@@ -496,6 +499,19 @@ export const useTabsStore = defineStore('tabs', () => {
         finishMutation(tab, options)
     }
 
+    function nodeAddedDer(
+        context: NodeAddDerPayload,
+        options: MutationOptions = { recordHistory: true, advanceHistory: true, refreshTree: true }
+    ): void {
+        const tab = findTab(context.tab)
+        if (!tab?.state) return
+
+        // Call first, so a failed insert doesn't leave a bogus history entry
+        tab.state.add_der(context.parent, new Uint8Array(context.der), context.index ?? undefined)
+        commitMutation(tab, 'nodeAddedDer', context, options)
+        finishMutation(tab, options)
+    }
+
     function positionAdded(context: {
         id: number
         top: number
@@ -519,6 +535,26 @@ export const useTabsStore = defineStore('tabs', () => {
 
         if (tab) {
             tab.expanded[context.id] = context.expanded
+        }
+    }
+
+    /**
+     * Expands exactly the ancestors of `id`, so the node becomes visible
+     */
+    function expandPathTo(id: number): void {
+        const tab = requireCurrentTab()
+        if (!tab) return
+
+        const seen = new Set<number>()
+        let current = nodesById.value.get(id)
+
+        // The root has parent === id (see findRoot in EditorView)
+        while (current && current.parent !== current.id && !seen.has(current.id)) {
+            seen.add(current.id)
+            const parentNode = nodesById.value.get(current.parent)
+            if (!parentNode) break
+            tab.expanded[parentNode.id] = true
+            current = parentNode
         }
     }
 
@@ -681,6 +717,10 @@ export const useTabsStore = defineStore('tabs', () => {
             case 'nodeAdded':
                 nodeAdded(context as NodeAddPayload, options)
                 break
+            
+            case 'nodeAddedDer':
+                nodeAddedDer(context as NodeAddDerPayload, options)
+                break
 
             case 'nodeMoved':
                 nodeMoved(context as NodeMovePayload, options)
@@ -816,6 +856,7 @@ export const useTabsStore = defineStore('tabs', () => {
         mutationHistoryCounterSet,
         stateSet,
         nodeAdded,
+        nodeAddedDer,
         positionAdded,
         expandedSet,
         nodeMoved,
@@ -826,6 +867,7 @@ export const useTabsStore = defineStore('tabs', () => {
         // Actions
         addTab,
         setAll,
+        expandPathTo,
         undo,
         redo
     }
