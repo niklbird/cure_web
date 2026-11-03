@@ -856,7 +856,7 @@ use cure_asn1::tree_parser::SObjType;
 fn object_type_from_asn1(t: &Asn1ObjType) -> ObjectType {
     match t {
         Asn1ObjType::SignedObj(SObjType::Roa)  => ObjectType::ROA,
-        Asn1ObjType::SignedObj(SObjType::Mft)  => ObjectType::MFT,
+        Asn1ObjType::SignedObj(SObjType::Mft)  => ObjectType::MFT, 
         Asn1ObjType::SignedObj(SObjType::Gbr)  => ObjectType::GBR,
         Asn1ObjType::SignedObj(SObjType::Aspa) => ObjectType::ASA,
         Asn1ObjType::Cert => ObjectType::CERTCA,
