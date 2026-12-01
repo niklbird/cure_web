@@ -326,12 +326,9 @@ export const useTabsStore = defineStore('tabs', () => {
         tabs.value.unshift(createDefaultTab(context.id, context.name))
     }
 
-    function tabRenamed(newName: string): void {
-        const tab = requireCurrentTab()
-
-        if (tab) {
-            tab.name = newName
-        }
+    function tabRenamed(newName: string, id: string | null = null): void {
+        const tab = id ? findTab(id) : requireCurrentTab()
+        if (tab) tab.name = newName
     }
 
     function tabRemoved(id: string): void {
@@ -502,14 +499,19 @@ export const useTabsStore = defineStore('tabs', () => {
     function nodeAddedDer(
         context: NodeAddDerPayload,
         options: MutationOptions = { recordHistory: true, advanceHistory: true, refreshTree: true }
-    ): void {
+    ): number | undefined {
         const tab = findTab(context.tab)
-        if (!tab?.state) return
+        if (!tab?.state) return undefined
 
-        // Call first, so a failed insert doesn't leave a bogus history entry
-        tab.state.add_der(context.parent, new Uint8Array(context.der), context.index ?? undefined)
+        const id = tab.state.add_der(context.parent, new Uint8Array(context.der), context.index ?? undefined)
         commitMutation(tab, 'nodeAddedDer', context, options)
         finishMutation(tab, options)
+        return id
+
+        // Call first, so a failed insert doesn't leave a bogus history entry
+        //tab.state.add_der(context.parent, new Uint8Array(context.der), context.index ?? undefined)
+        //commitMutation(tab, 'nodeAddedDer', context, options)
+        //finishMutation(tab, options)
     }
 
     function positionAdded(context: {
@@ -539,7 +541,7 @@ export const useTabsStore = defineStore('tabs', () => {
     }
 
     /**
-     * Expands exactly the ancestors of `id`, so the node becomes visible
+     * Expands the ancestors of `id` so the node becomes visible
      */
     function expandPathTo(id: number): void {
         const tab = requireCurrentTab()
@@ -548,7 +550,7 @@ export const useTabsStore = defineStore('tabs', () => {
         const seen = new Set<number>()
         let current = nodesById.value.get(id)
 
-        // The root has parent === id (see findRoot in EditorView)
+        // The root has parent === id
         while (current && current.parent !== current.id && !seen.has(current.id)) {
             seen.add(current.id)
             const parentNode = nodesById.value.get(current.parent)
