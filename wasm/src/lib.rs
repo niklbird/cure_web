@@ -1,4 +1,6 @@
-use chrono::Utc;
+#[path = "content_encoding.rs"] // also compiled as `mod lib` from main.rs
+mod content_encoding;
+use content_encoding::{encode_content, encode_high_tag_content, Encoded, HIGH_TAG_TYPES};
 use cure_pp::{cure_object::CureObject, cure_repo::{self, new_repo}, repository_util::{self, load_random_key, random_fname}};
 use regex::Regex;
 use tar::Builder;
@@ -160,6 +162,14 @@ pub struct State{
 }
 
 /// Returns (tag, content, total bytes consumed). Single-byte tags only.
+/// Tag number of a DATE / TIME-OF-DAY / DATE-TIME / DURATION node (two byte identifier).
+fn high_tag_number(token: &tree_parser::Token) -> Option<u8> {
+    match token.visual_tag.as_slice() {
+        [0x1F, n] if token.tag_u == 0x1F && HIGH_TAG_TYPES.contains(n) => Some(*n),
+        _ => None,
+    }
+}
+
 fn parse_tlv(buf: &[u8]) -> Result<(u8, &[u8], usize), String> {
     if buf.len() < 2 { return Err("Truncated DER".into()); }
     let tag = buf[0];
@@ -366,22 +376,29 @@ impl State{
     }
 
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
-    pub fn add_node(&mut self, typ: u8, value: String, parent: usize, label: String, child_position: Option<usize>) -> Result<(), String>{
+    /// Returns warnings about the content (one per line, empty if none). The node is added
+    /// even when there are warnings; an error means the content could not be encoded at all.
+    pub fn add_node(&mut self, typ: u8, value: String, parent: usize, label: String, child_position: Option<usize>) -> Result<String, String>{
         if self.tree.tokens.get(&parent).is_none(){
             return Err("Invalid parent".to_string());
         }
 
-        let val = val_to_bytes(typ, value.clone())?;
+        let high_tag = HIGH_TAG_TYPES.contains(&typ);
+        let Encoded { bytes: val, warnings } = if high_tag { encode_high_tag_content(typ, &value)? } else { encode_content(typ, &value)? };
 
         let label = if label.len() == 0{
             None
         }
         else{
-            Some(Label { name: LabelName::Custom(value), index: 0 })
+            Some(Label { name: LabelName::Custom(label), index: 0 })
         };
 
-        self.tree.add_node(typ, val, parent, label, child_position);
-        Ok(())
+        let id = self.tree.add_node(if high_tag { 0x1F } else { typ }, val, parent, label, child_position);
+        if high_tag {
+            self.tree.tokens.get_mut(&id).unwrap().visual_tag = vec![0x1F, typ];
+            self.tree.fix_sizes(true);
+        }
+        Ok(warnings.join("\n"))
     }
 
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
@@ -400,26 +417,41 @@ impl State{
     }
 
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
-    pub fn adapt_node_content(&mut self, id: usize, new_content: String) -> Result<(), String>{
-        let val = val_to_bytes(self.tree.tokens[&id].tag_u, new_content.clone())?;
+    /// Returns warnings about the content (one per line, empty if none), see `add_node`.
+    pub fn adapt_node_content(&mut self, id: usize, new_content: String) -> Result<String, String>{
+        let token = self.tree.tokens.get(&id).ok_or("Invalid node")?;
+        let Encoded { bytes: val, warnings } = match high_tag_number(token) {
+            Some(number) => encode_high_tag_content(number, &new_content)?,
+            None => encode_content(token.tag_u, &new_content)?,
+        };
         self.tree.tokens.get_mut(&id).unwrap().data = val;
         self.tree.tokens.get_mut(&id).unwrap().manipulated = true;
         self.tree.tokens.get_mut(&id).unwrap().tainted = true;
         self.tree.taint_parents(id);
         self.tree.fix_sizes(true);
 
-        Ok(())
+        Ok(warnings.join("\n"))
     }
 
 
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
-    pub fn adapt_node_all(&mut self, id: usize, new_tag: u8, new_length: Option<usize>, new_content: String) -> Result<(), String>{
-        let val = val_to_bytes(new_tag, new_content.clone())?;
+    /// Returns warnings about the content (one per line, empty if none), see `add_node`.
+    pub fn adapt_node_all(&mut self, id: usize, new_tag: u8, new_length: Option<usize>, new_content: String) -> Result<String, String>{
+        if !self.tree.tokens.contains_key(&id) {
+            return Err("Invalid node".to_string());
+        }
+        // DATE, TIME-OF-DAY, DATE-TIME and DURATION arrive as tag number and need a two byte identifier
+        let high_tag = HIGH_TAG_TYPES.contains(&new_tag);
+        let (Encoded { bytes: val, warnings }, tag_byte, visual_tag) = if high_tag {
+            (encode_high_tag_content(new_tag, &new_content)?, 0x1F, vec![0x1F, new_tag])
+        } else {
+            (encode_content(new_tag, &new_content)?, new_tag, vec![new_tag])
+        };
         self.tree.tokens.get_mut(&id).unwrap().data = val;
-        self.tree.tokens.get_mut(&id).unwrap().tag = TypeTag::from_type_id(new_tag);
-        self.tree.tokens.get_mut(&id).unwrap().tag_u = new_tag;
+        self.tree.tokens.get_mut(&id).unwrap().tag = TypeTag::from_type_id(tag_byte);
+        self.tree.tokens.get_mut(&id).unwrap().tag_u = tag_byte;
 
-        self.tree.tokens.get_mut(&id).unwrap().visual_tag = vec![new_tag];
+        self.tree.tokens.get_mut(&id).unwrap().visual_tag = visual_tag;
 
         if new_length.is_some(){
             self.tree.tokens.get_mut(&id).unwrap().visual_length = new_length.unwrap();
@@ -431,7 +463,7 @@ impl State{
         self.tree.taint_parents(id);
         self.tree.fix_sizes(true);
 
-        Ok(())
+        Ok(warnings.join("\n"))
     }
 
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
@@ -586,206 +618,6 @@ impl State {
     }
 }
 
-fn val_to_bytes(typ: u8, value: String) -> Result<Vec<u8>, String>{
-    if value == "".to_string(){
-        return Ok(vec![]);
-    }
-
-    if value.starts_with("0x") {
-        let new_val = value[2..].to_string();
-        return hex::decode(new_val).map_err(|_| "Hex Decode Error".to_string());
-
-    }
-    
-    match typ{
-        0x01 => { // Boolean
-            let v = value.parse::<u8>();
-            if v.is_err(){
-                if value.to_lowercase() == "true".to_string(){
-                    return Ok(vec![255]);
-                }
-                else if value.to_lowercase() == "false".to_string(){
-                    return Ok(vec![0]);
-                }
-                return Err("Invalid integer, only 0 - 255 allowed".to_string());
-            }
-            return Ok(vec![v.unwrap()]);
-
-        }
-        0x02 | 0x0A | 0x2A => { // Integer or Enumerated
-            let v = value.parse::<i64>();
-
-            if v.is_err(){
-                return Err("Invalid integer".to_string());
-            }
-            return Ok(in_to_byt(v.unwrap()));
-        }
-        0x03 | 0x23 => { // BIT STRING
-            // Could be IP
-            if value.contains(".") || value.contains(":"){
-                let v = cure_asn1::rpki::rpki_utils::parse_ip_from_string(&value);
-                // v.unwrap();
-                // println!("Failed to parse IP");
-                if v.is_ok(){
-                    return Ok(v.unwrap());
-                }
-            }
-
-            let rev = value.chars().rev().collect::<String>();
-            let mut ret_v = vec![];
-            let mut padding = 0;
-
-            for i in (0..rev.len()).step_by(8){
-                let mut val = "".to_string();
-
-                for j in 0..8{
-                    let c = rev.chars().nth(i+j);
-
-                    if c.is_none(){
-                        padding += 1;
-                        continue;
-                    }
-
-                    let c = c.unwrap();
-                    if c != '0' && c != '1'{
-                        return Err("Invalid bit string (Only 0 and 1 allowed)".to_string());
-                    }
-                    val.push(c);
-                }
-
-                let val = val.chars().rev().collect::<String>();
-                let val = val + &"0".repeat(padding); // Add the padding
-
-                let parsed = u8::from_str_radix(&val, 2).unwrap();
-                ret_v.push(parsed);
-            }
-
-            let mut ret = vec![padding as u8]; // Bit strings start with the information how many bits are used as padding
-            ret.extend(ret_v);
-            return Ok(ret);
-
-        }
-        0x04 | 0x24 => { // OCTET STRING
-            return parse_string_as_hex(&value);
-        }
-        0x05 | 0x25 => { // NULL
-            if value.len() > 0{
-                return Err("Invalid NULL value".to_string());
-            }
-            return Ok(vec![]);
-        }
-        0x06 | 0x26 => { // OBJECT IDENTIFIER
-            let oid = encode_oid_from_string(&value);
-
-            if oid.len() == 0{
-                return Err("Invalid OID".to_string());
-            }
-
-            return Ok(oid);
-        }
-        0x09 | 0x29 => { // REAL
-            let v = value.parse::<f64>();
-            if v.is_err(){
-                return Err("Invalid REAL value".to_string());
-            }
-
-            let val = v.unwrap();
-            let val = val.to_be_bytes().to_vec();
-
-            return Ok(val);
-
-        }
-        0x0E => { // TIME
-            let parsed = chrono::DateTime::parse_from_rfc3339(&value)
-            .map_err(|_| "Invalid ISO 8601 format. Example: 2025-02-12T14:30:00Z".to_string())?;
-    
-            let generalized_time_string = parsed.with_timezone(&Utc).format("%Y%m%d%H%M%SZ").to_string();
-            return Ok(generalized_time_string.as_bytes().to_vec());
-
-        }
-        0x17  => { // UTC Time
-            // 2025-02-10 11:21:43
-            let parsed = chrono::DateTime::parse_from_str(&value, "%Y-%m-%d %H:%M:%S");
-            if parsed.is_err(){
-                return Err("Invalid date format. Required Format: %Y-%m-%d %H:%M:%S (E.g. 2025-01-30 11:21:43)".to_string());
-            }
-            let generalized_time_string = parsed.unwrap().to_utc().format("%Y%m%d%H%M%SZ").to_string();
-            return Ok(generalized_time_string.as_bytes().to_vec());
-        }
-        0x18  => { // GeneralizedTime
-            let parsed = chrono::DateTime::parse_from_str(&value, "%Y-%m-%d %H:%M:%S");
-            if parsed.is_err(){
-                return Err("Invalid date format. Required Format: %Y-%m-%d %H:%M:%S (E.g. 2025-01-30 11:21:43)".to_string());
-            }
-            let generalized_time_string = parsed.unwrap().to_utc().format("%y%m%d%H%M%SZ").to_string();
-            return Ok(generalized_time_string.as_bytes().to_vec());
-        }
-        0x07 | 0x27 | 0x0C | 0x2C | 0x12..=0x16 | 0x32..=0x36 | 0x19 ..=0x1E | 0x39..=0x3E => { // String
-            return Ok(value.as_bytes().to_vec());
-        } 
-        0x10 | 0x30 => { // Sequence
-            return Ok(vec![]);
-        }
-        0x11 | 0x31 => { // Set
-            return Ok(vec![]);
-        }
-        0x1F  => { // Date
-            let new_s = value.replace("-", "");
-            return Ok(new_s.as_bytes().to_vec());
-        }
-        0x20  => { // Time of day
-            let new_s = value.replace(":", "");
-
-            return Ok(new_s.as_bytes().to_vec());
-        }
-        0x21  => { // Date-Time
-            let new_s = value.replace("-", "").replace(":", "");
-            return Ok(new_s.as_bytes().to_vec());
-        }
-        0x22  => { // Duration
-            return encode_duration_iso8601(&value);
-        }
-        _ => { // Dont support external or embedded pdv 
-            return Ok(value.as_bytes().to_vec());
-        }
-    };
-}
-
-fn parse_string_as_hex(value: &str)-> Result<Vec<u8>, String>{
-    let mut trimmed = value.trim().to_string();
-    if trimmed.starts_with("0x"){
-        trimmed = trimmed[2..].to_string();
-    }
-    if trimmed.len() % 2 != 0{
-        trimmed = ("0".to_string() + &trimmed).to_string();
-    }
-
-    let mut ret = vec![];
-    for i in (0..trimmed.len()).step_by(2){
-        let byte = u8::from_str_radix(&trimmed[i..i+2], 16);
-        
-        if byte.is_err(){
-            return Err("Invalid hex string".to_string());
-        }
-
-        ret.push(byte.unwrap());
-    }
-
-    return Ok(ret);
-
-}
-
-fn in_to_byt(inp: i64) -> Vec<u8> {
-    let mut result: Vec<u8> = vec![];
-    let mut temp = inp;
-    while temp > 0 {
-        result.push((temp & 0xFF) as u8);
-        temp >>= 8;
-    }
-    result.reverse();
-    result
-}
-
 pub fn test(){
     // let content = fs::read_to_string("/home/niklas/Downloads/asn1-app.pem").unwrap();
     let mut state = State::load_example("roa").unwrap();
@@ -796,98 +628,7 @@ pub fn test(){
 }
 
 
-pub fn encode_oid_from_string(oid_str: &str) -> Vec<u8> {
-    let mut oid = vec![];
-    for val in oid_str.trim().split('.'){
-        let v = val.parse::<u32>();
-        if v.is_err(){
-            return vec![];
-        }
-        oid.push(v.unwrap());
-    }
 
-    if oid.len() < 3{
-        return vec![];
-    }
-
-    let mut encoded = Vec::new();
-
-    // First two components are combined as 40 * X + Y
-    encoded.push(40 * oid[0] as u8 + oid[1] as u8);
-
-    for &component in &oid[2..] {
-        if component < 128 {
-            encoded.push(component as u8);
-        } else {
-            let mut stack = Vec::new();
-            let mut value = component;
-
-            while value > 0 {
-                stack.push((value & 0x7F) as u8);
-                value >>= 7;
-            }
-
-            while let Some(byte) = stack.pop() {
-                if stack.is_empty() {
-                    encoded.push(byte);
-                } else {
-                    encoded.push(byte | 0x80);
-                }
-            }
-        }
-    }
-
-    encoded
-}
-
-
-/// Parses an ISO 8601 duration string and encodes it into BER format
-fn encode_duration_iso8601(value: &str) -> Result<Vec<u8>, String> {
-    let re = Regex::new(r"^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
-        .map_err(|_| "Regex compilation failed".to_string())?;
-    
-    if let Some(caps) = re.captures(value) {
-        let years = caps.get(1).map_or(0, |m| m.as_str().parse::<i32>().unwrap_or(0));
-        let months = caps.get(2).map_or(0, |m| m.as_str().parse::<i32>().unwrap_or(0));
-        let days = caps.get(3).map_or(0, |m| m.as_str().parse::<i32>().unwrap_or(0));
-        let hours = caps.get(4).map_or(0, |m| m.as_str().parse::<i32>().unwrap_or(0));
-        let minutes = caps.get(5).map_or(0, |m| m.as_str().parse::<i32>().unwrap_or(0));
-        let seconds = caps.get(6).map_or(0, |m| m.as_str().parse::<i32>().unwrap_or(0));
-
-        // Create duration string in ASN.1 expected format
-        let mut duration_str = String::new();
-        if years > 0 {
-            duration_str.push_str(&format!("{}Y", years));
-        }
-        if months > 0 {
-            duration_str.push_str(&format!("{}M", months));
-        }
-        if days > 0 {
-            duration_str.push_str(&format!("{}D", days));
-        }
-        if hours > 0 || minutes > 0 || seconds > 0 {
-            duration_str.push('T');
-            if hours > 0 {
-                duration_str.push_str(&format!("{}H", hours));
-            }
-            if minutes > 0 {
-                duration_str.push_str(&format!("{}M", minutes));
-            }
-            if seconds > 0 {
-                duration_str.push_str(&format!("{}S", seconds));
-            }
-        }
-
-        // Convert to BER encoding
-        let mut ber_encoded = vec![0x1F, 0x22]; // ASN.1 Tag for DURATION
-        ber_encoded.push(duration_str.len() as u8); // Length
-        ber_encoded.extend_from_slice(duration_str.as_bytes()); // Value
-
-        return Ok(ber_encoded);
-    }
-    
-    Err("Invalid duration format".to_string())
-}
 
 
 
@@ -938,5 +679,117 @@ fn object_type_from_asn1(t: &Asn1ObjType) -> ObjectType {
         Asn1ObjType::IRoa => ObjectType::IROA,
         Asn1ObjType::IMft => ObjectType::IMFT,
         Asn1ObjType::Tls  => ObjectType::UNKNOWN,
+    }
+}
+#[cfg(test)]
+mod example_roundtrip {
+    use super::*;
+
+    /// Opening the editor on a leaf node and saving without changes must not alter its bytes.
+    #[test]
+    fn unchanged_edit_keeps_bytes_for_all_example_nodes() {
+        let mut failures = vec![];
+        for ex in ["tls", "csr", "roa", "mft", "cer", "crl", "asa", "gbr"] {
+            let mut state = State::load_example(ex).unwrap();
+            let nodes = encode_tree(&state.tree);
+            for node in nodes {
+                let tok = &state.tree.tokens[&node.id];
+                if !tok.children.is_empty() { continue; }
+                let before = tok.data.clone();
+                let shown = node.content.2.clone();
+                match state.adapt_node_content(node.id, shown.clone()) {
+                    Ok(warnings) => {
+                        // The examples are valid DER, so the checks must not complain about them
+                        if !warnings.is_empty() {
+                            failures.push(format!("{ex} tag {:#04x} {:?}: warned {}", node.tag.0, shown, warnings));
+                        }
+                        let after = state.tree.tokens[&node.id].data.clone();
+                        if after != before {
+                            failures.push(format!("{ex} tag {:#04x} {:?}: {} -> {}", node.tag.0, shown, hex::encode(&before), hex::encode(&after)));
+                        }
+                    }
+                    Err(e) => failures.push(format!("{ex} tag {:#04x} {:?}: {} -> ERROR {e}", node.tag.0, shown, hex::encode(&before))),
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{} nodes changed:\n{}", failures.len(), failures.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod field_roundtrip {
+    use super::*;
+    use cure_asn1::tree_parser::{Token, TypeTag};
+
+    /// Saving the value the editor is pre-filled with must give back the same bytes.
+    #[test]
+    fn unchanged_edit_keeps_bytes_for_each_type() {
+        let cases: Vec<(u8, Vec<u8>)> = vec![
+            (0x01, vec![0xff]), (0x01, vec![0x00]), (0x01, vec![0x05]), (0x01, vec![]),
+            (0x02, vec![0x00]), (0x02, vec![0x00, 0xc8]), (0x02, vec![0xff]), (0x02, vec![0x80]),
+            (0x02, vec![0x01; 20]), (0x02, vec![0xfe; 20]),
+            (0x0a, vec![0x01]),
+            (0x03, vec![0x00, 0xff, 0x00]), (0x03, vec![0x05, 0x80, 0xe0]), (0x03, vec![0x07, 0x80]),
+            (0x03, vec![0x00]), (0x03, vec![0x09, 0x80]),
+            (0x04, vec![0xde, 0xad]),
+            (0x05, vec![]),
+            (0x06, vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]),
+            (0x06, vec![0x88, 0x37]), (0x06, vec![]), (0x06, vec![0x2a, 0x86]),
+            (0x0c, b"hello".to_vec()), (0x16, b"0xabc".to_vec()), (0x0c, vec![0xff, 0xfe]),
+            (0x1e, vec![0x00, 0x48, 0x00, 0x69]), (0x1c, vec![0, 0, 0, 0x48]), (0x1e, vec![0x00]),
+            (0x0d, vec![0x01, 0x82, 0x2c]),
+            (0x09, vec![0x80, 0x00, 0x01]), (0x09, vec![0xc0, 0x00, 0x03]), (0x09, vec![0x40]),
+            (0x80, vec![0xde, 0xad, 0xbe, 0xef]), (0x80, b"abc".to_vec()), (0x80, b"0x12".to_vec()),
+            (0x86, b"rsync://x/".to_vec()),
+            (0x17, b"991231235959Z".to_vec()), (0x18, b"20250130112143Z".to_vec()),
+            (0x0e, b"20250130112143Z".to_vec()),
+        ];
+        let mut failures = vec![];
+        for (tag, data) in cases {
+            let tok = Token::new(TypeTag::from_type_id(tag), data.len(), data.clone(), 0, 0, tag);
+            let shown = tok.to_string_pretty().3 .2;
+            match encode_content(tag, &shown) {
+                Ok(e) if e.bytes == data => {}
+                other => failures.push(format!("tag {:#04x} {}: shown {:?} -> {:?}", tag, hex::encode(&data), shown, other.map(|e| hex::encode(e.bytes)))),
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn display_values() {
+        let shown = |tag: u8, data: &[u8]| Token::new(TypeTag::TLV, data.len(), data.to_vec(), 0, 0, tag).to_string_pretty().3 .2;
+        assert_eq!(shown(0x02, &[0xff]), "-1");
+        assert_eq!(shown(0x02, &[0x00, 0xc8]), "200");
+        assert_eq!(shown(0x0a, &[0x01]), "1");
+        assert_eq!(shown(0x06, &[0x88, 0x37]), "2.999");
+        assert_eq!(shown(0x1e, &[0x00, 0x48, 0x00, 0x69]), "Hi");
+        assert_eq!(shown(0x03, &[0x05, 0x80, 0xe0]), "10000000111");
+        assert_eq!(shown(0x09, &[0x80, 0xff, 0x01]), "0.5");
+    }
+
+    #[test]
+    fn high_tag_nodes_and_labels() {
+        let mut state = State::load_example("roa").unwrap();
+        let root = state.tree.root_id;
+        for (number, value) in [(31u8, "2020-12-24"), (32, "11:35:33"), (33, "2025-02-13T08:30:00"), (34, "P1Y2M3DT4H5M6S")] {
+            state.add_node(number, value.to_string(), root, "my label".to_string(), None).unwrap();
+            let id = *state.tree.tokens[&root].children.last().unwrap();
+            let node = encode_node(&state.tree, id).remove(0);
+            assert_eq!(node.tag.0, number);
+            assert_eq!(node.tag.2, vec![0x1F, number]);
+            assert_eq!(node.content.2, value);
+            assert_eq!(node.label, "my label.0");
+            let before = state.tree.tokens[&id].data.clone();
+            state.adapt_node_content(id, node.content.2.clone()).unwrap();
+            assert_eq!(state.tree.tokens[&id].data, before);
+            // Changing through the full edit dialog sends the tag number back
+            state.adapt_node_all(id, node.tag.0, None, node.content.2.clone()).unwrap();
+            assert_eq!(state.tree.tokens[&id].visual_tag, vec![0x1F, number]);
+            assert_eq!(state.tree.tokens[&id].data, before);
+        }
+        // Encoded output contains the two byte identifier
+        let der = state.tree.encode();
+        assert!(der.windows(4).any(|w| w == [0x1F, 0x1F, 0x08, b'2']), "DATE TLV missing");
     }
 }
