@@ -15,6 +15,24 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 // mod cert; 
 
+// Rust panics are forwarded to the frontend's crash reporter (utils/crashReporter.ts),
+// which defines `globalThis.__cureWasmPanic` before this hook is installed.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = globalThis, js_name = __cureWasmPanic, catch)]
+    fn report_wasm_panic(message: &str) -> Result<(), JsValue>;
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        // `catch`: a missing or failing JS handler must not throw from inside the hook.
+        let _ = report_wasm_panic(&info.to_string());
+    }));
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Node{
     pub id: usize,
