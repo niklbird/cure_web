@@ -496,23 +496,14 @@ const reportTab = ref(0)
 // grouped menus (Key Loader, Add Extension, ...) and full encoding details.
 
 type ViewMode = 'simple' | 'expert'
-const VIEW_MODE_KEY = 'cure.viewMode'
 
-function loadViewMode(): ViewMode {
-  try {
-    return localStorage.getItem(VIEW_MODE_KEY) === 'expert' ? 'expert' : 'simple'
-  } catch {
-    return 'simple'
-  }
-}
-
-const viewMode = ref<ViewMode>(loadViewMode())
+// The page always opens in Simple mode
+const viewMode = ref<ViewMode>('simple')
 const isExpert = computed(() => viewMode.value === 'expert')
-// Expert shows the full tree (tag & length bytes), Simple the simplified one
-const simplifiedTree = computed(() => isMobile.value || !isExpert.value)
+// Expert always shows the full tree (tag & length bytes), Simple the simplified one
+const simplifiedTree = computed(() => !isExpert.value)
 
 watch(viewMode, mode => {
-  try { localStorage.setItem(VIEW_MODE_KEY, mode) } catch { /* storage unavailable */ }
   if (mode === 'simple') {
     // Close dialogs for tools that only exist in Expert mode
     showKeyLoader.value = false
