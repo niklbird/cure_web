@@ -283,26 +283,7 @@
             Redo
           </v-btn>
 
-          <v-btn
-            variant="text"
-            size="small"
-            :disabled="store.tree.length === 0"
-            @click="showKeyLoader = true"
-          >
-            <v-icon color="primary" start size="18">mdi-key</v-icon>
-            Key Loader
-          </v-btn>
-
-          <v-btn
-            variant="text"
-            size="small"
-            :disabled="store.tree.length === 0"
-            @click="showExtensionDialog = true"
-          >
-            <v-icon color="primary" start size="18">mdi-puzzle-plus-outline</v-icon>
-            Add Extension
-          </v-btn>
-
+          <!-- Verification is available in both modes -->
           <v-btn
             variant="text"
             size="small"
@@ -330,15 +311,55 @@
             {{ store.anyExpanded ? 'Collapse All' : 'Expand All' }}
           </v-btn>
 
-          <v-btn
-            v-if="!isMobile"
-            variant="text"
-            size="small"
-            @click="simplify = !simplify"
+          <!-- Expert-only tools, grouped in expandable menus -->
+          <template v-if="isExpert">
+            <v-menu>
+              <template #activator="{ props: menuProps }">
+                <v-btn
+                  variant="text"
+                  size="small"
+                  :disabled="store.tree.length === 0"
+                  v-bind="menuProps"
+                >
+                  <v-icon color="primary" start size="18">mdi-wrench-outline</v-icon>
+                  Tools
+                  <v-icon end size="16">mdi-menu-down</v-icon>
+                </v-btn>
+              </template>
+              <v-list density="compact">
+                <v-list-item @click="showKeyLoader = true">
+                  <template #prepend><v-icon color="primary" size="18">mdi-key</v-icon></template>
+                  <v-list-item-title class="text-body-2">Key Loader</v-list-item-title>
+                </v-list-item>
+                <v-list-item @click="showExtensionDialog = true">
+                  <template #prepend><v-icon color="primary" size="18">mdi-puzzle-plus-outline</v-icon></template>
+                  <v-list-item-title class="text-body-2">Add Extension</v-list-item-title>
+                </v-list-item>
+              </v-list>
+            </v-menu>
+
+          </template>
+
+          <v-spacer />
+
+          <v-btn-toggle
+            v-model="viewMode"
+            mandatory
+            density="compact"
+            color="primary"
+            variant="outlined"
+            divided
+            class="view-mode-switch"
           >
-            <v-icon color="primary" start size="18">{{ simplify ? 'mdi-eye' : 'mdi-eye-outline' }}</v-icon>
-            Simplified View
-          </v-btn>
+            <v-btn value="simple" size="small">
+              <v-icon start size="16">mdi-account-outline</v-icon>
+              Simple
+            </v-btn>
+            <v-btn value="expert" size="small">
+              <v-icon start size="16">mdi-tune-variant</v-icon>
+              Expert
+            </v-btn>
+          </v-btn-toggle>
         </div>
 
         <div class="asn-tree-wrapper">
@@ -347,7 +368,7 @@
               v-if="store.tree.length > 0"
               :node="findRoot()"
               @rightclick="(x: number, y: number, id: number) => openMenu(x, y, id)"
-              :simplify="simplify || isMobile"
+              :simplify="simplifiedTree"
             />
             <v-alert v-else-if="store.parseError" type="error" variant="tonal" class="ma-4">
               {{ store.parseError.message }}
@@ -470,7 +491,34 @@ const loading = ref(false)
 const reports = ref<CureReport[]>([])
 const showReports = ref(false)
 const reportTab = ref(0)
-const simplify = ref(false)
+// ─── View mode (Simple / Expert) ─────────────────────────────────────────────
+// Simple: everyday tools only, simplified tree. Expert: advanced tools in
+// grouped menus (Key Loader, Add Extension, ...) and full encoding details.
+
+type ViewMode = 'simple' | 'expert'
+const VIEW_MODE_KEY = 'cure.viewMode'
+
+function loadViewMode(): ViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === 'expert' ? 'expert' : 'simple'
+  } catch {
+    return 'simple'
+  }
+}
+
+const viewMode = ref<ViewMode>(loadViewMode())
+const isExpert = computed(() => viewMode.value === 'expert')
+// Expert shows the full tree (tag & length bytes), Simple the simplified one
+const simplifiedTree = computed(() => isMobile.value || !isExpert.value)
+
+watch(viewMode, mode => {
+  try { localStorage.setItem(VIEW_MODE_KEY, mode) } catch { /* storage unavailable */ }
+  if (mode === 'simple') {
+    // Close dialogs for tools that only exist in Expert mode
+    showKeyLoader.value = false
+    showExtensionDialog.value = false
+  }
+})
 const showShareDialog = ref(false)
 const shareUrl = ref('')
 const shareUrlTooLong = ref(false)
@@ -1282,5 +1330,10 @@ onUpdated(() => {
 
 .tree-toolbar .v-btn {
   text-transform: none;
+}
+
+.view-mode-switch {
+  height: 28px !important;
+  margin: 2px 0;
 }
 </style>
