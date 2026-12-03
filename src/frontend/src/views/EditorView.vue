@@ -204,12 +204,16 @@
         sm="auto"
         v-if="store.tree.length > 0 && reachable && rpkiTypes.includes(objectType)"
       >
-        <v-btn color="primary" @click="runTestCase" :block="isMobile">
-          RUN TEST CASE WITH CURE
-        </v-btn>
+        <HelpTip :text="HELP.runTestCase" :block="isMobile">
+          <v-btn color="primary" @click="runTestCase" :block="isMobile">
+            RUN TEST CASE WITH CURE
+          </v-btn>
+        </HelpTip>
       </v-col>
       <v-col v-if="reports.length > 0" cols="12" sm="auto">
-        <v-btn color="primary" @click="showReports = true" :block="isMobile">SHOW REPORTS</v-btn>
+        <HelpTip :text="HELP.showReports" :block="isMobile">
+          <v-btn color="primary" @click="showReports = true" :block="isMobile">SHOW REPORTS</v-btn>
+        </HelpTip>
       </v-col>
       <v-spacer v-if="!isMobile" />
     </v-row>
@@ -217,14 +221,16 @@
     <v-row v-if="store.tabs.length > 0" id="tab-content">
       <v-col id="tabs" cols="12" class="pa-0">
         <div class="d-flex align-center">
-          <v-btn
-            icon
-            variant="text"
-            class="flex-shrink-0"
-            @click="load = true"
-          >
-            <v-icon color="primary" size="30">mdi-plus</v-icon>
-          </v-btn>
+          <HelpTip :text="HELP.newTab" class="flex-shrink-0">
+            <v-btn
+              icon
+              variant="text"
+              class="flex-shrink-0"
+              @click="load = true"
+            >
+              <v-icon color="primary" size="30">mdi-plus</v-icon>
+            </v-btn>
+          </HelpTip>
           <v-tabs
             v-model="currentTab"
             direction="horizontal"
@@ -243,10 +249,15 @@
                 <div class="text-truncate">{{ tab.name }}</div>
                 <v-btn
                   elevation="0"
-                  icon="mdi-close"
+                  icon
                   size="x-small"
                   @click.stop="store.tabRemoved(tab.id)"
-                />
+                >
+                  <v-icon>mdi-close</v-icon>
+                  <v-tooltip activator="parent" :open-delay="HELP_DELAY_MS" location="bottom">
+                    {{ HELP.closeTab }}
+                  </v-tooltip>
+                </v-btn>
               </div>
             </v-tab>
           </v-tabs>
@@ -263,77 +274,93 @@
 
         <div class="tree-toolbar">
 
-          <v-btn
-            variant="text"
-            size="small"
-            :disabled="!store.canUndo"
-            @click="store.undo()"
-          >
-            <v-icon color="primary" start size="18">mdi-undo</v-icon>
-            Undo
-          </v-btn>
+          <HelpTip :text="HELP.undo">
+            <v-btn
+              variant="text"
+              size="small"
+              :disabled="!store.canUndo"
+              @click="store.undo()"
+            >
+              <v-icon color="primary" start size="18">mdi-undo</v-icon>
+              Undo
+            </v-btn>
+          </HelpTip>
 
-          <v-btn
-            variant="text"
-            size="small"
-            :disabled="!store.canRedo"
-            @click="store.redo()"
-          >
-            <v-icon color="primary" start size="18">mdi-redo</v-icon>
-            Redo
-          </v-btn>
+          <HelpTip :text="HELP.redo">
+            <v-btn
+              variant="text"
+              size="small"
+              :disabled="!store.canRedo"
+              @click="store.redo()"
+            >
+              <v-icon color="primary" start size="18">mdi-redo</v-icon>
+              Redo
+            </v-btn>
+          </HelpTip>
 
           <!-- Verification is available in both modes -->
-          <v-btn
-            variant="text"
-            size="small"
-            :disabled="store.tree.length === 0"
-            @click="showVerifyDialog = true"
-          >
-            <v-icon color="primary" start size="18">mdi-shield-check-outline</v-icon>
-            Verify
-          </v-btn>
-
-          <v-btn
-            variant="text"
-            size="small"
-            :disabled="store.tree.length === 0"
-            @click="store.setAll(!store.anyExpanded)"
-          >
-            <v-icon
-              start
-              color="primary"
-              size="12"
-              :style="{ transform: store.anyExpanded ? 'none' : 'rotate(180deg)' }"
+          <HelpTip :text="HELP.verify">
+            <v-btn
+              variant="text"
+              size="small"
+              :disabled="store.tree.length === 0"
+              @click="showVerifyDialog = true"
             >
-              mdi-triangle
-            </v-icon>
-            {{ store.anyExpanded ? 'Collapse All' : 'Expand All' }}
-          </v-btn>
+              <v-icon color="primary" start size="18">mdi-shield-check-outline</v-icon>
+              Verify
+            </v-btn>
+          </HelpTip>
+
+          <HelpTip :text="store.anyExpanded ? HELP.collapseAll : HELP.expandAll">
+            <v-btn
+              variant="text"
+              size="small"
+              :disabled="store.tree.length === 0"
+              @click="store.setAll(!store.anyExpanded)"
+            >
+              <v-icon
+                start
+                color="primary"
+                size="12"
+                :style="{ transform: store.anyExpanded ? 'none' : 'rotate(180deg)' }"
+              >
+                mdi-triangle
+              </v-icon>
+              {{ store.anyExpanded ? 'Collapse All' : 'Expand All' }}
+            </v-btn>
+          </HelpTip>
 
           <!-- Expert-only tools, grouped in expandable menus -->
           <template v-if="isExpert">
             <v-menu>
               <template #activator="{ props: menuProps }">
-                <v-btn
-                  variant="text"
-                  size="small"
-                  :disabled="store.tree.length === 0"
-                  v-bind="menuProps"
-                >
-                  <v-icon color="primary" start size="18">mdi-wrench-outline</v-icon>
-                  Tools
-                  <v-icon end size="16">mdi-menu-down</v-icon>
-                </v-btn>
+                <HelpTip :text="HELP.tools">
+                  <v-btn
+                    variant="text"
+                    size="small"
+                    :disabled="store.tree.length === 0"
+                    v-bind="menuProps"
+                  >
+                    <v-icon color="primary" start size="18">mdi-wrench-outline</v-icon>
+                    Tools
+                    <v-icon end size="16">mdi-menu-down</v-icon>
+                  </v-btn>
+                </HelpTip>
               </template>
               <v-list density="compact">
                 <v-list-item @click="showKeyLoader = true">
                   <template #prepend><v-icon color="primary" size="18">mdi-key</v-icon></template>
                   <v-list-item-title class="text-body-2">Key Loader</v-list-item-title>
+                  <v-tooltip activator="parent" :open-delay="HELP_DELAY_MS" location="end" max-width="280">
+                    {{ HELP.keyLoader }}
+                  </v-tooltip>
                 </v-list-item>
                 <v-list-item @click="showExtensionDialog = true">
                   <template #prepend><v-icon color="primary" size="18">mdi-puzzle-plus-outline</v-icon></template>
                   <v-list-item-title class="text-body-2">Add Extension</v-list-item-title>
+                  <v-tooltip activator="parent" :open-delay="HELP_DELAY_MS" location="end" max-width="280">
+                    {{ HELP.addExtension }}
+                  </v-tooltip>
                 </v-list-item>
               </v-list>
             </v-menu>
@@ -354,10 +381,16 @@
             <v-btn value="simple" size="small">
               <v-icon start size="16">mdi-account-outline</v-icon>
               Simple
+              <v-tooltip activator="parent" :open-delay="HELP_DELAY_MS" location="bottom" max-width="280">
+                {{ HELP.simpleMode }}
+              </v-tooltip>
             </v-btn>
             <v-btn value="expert" size="small">
               <v-icon start size="16">mdi-tune-variant</v-icon>
               Expert
+              <v-tooltip activator="parent" :open-delay="HELP_DELAY_MS" location="bottom" max-width="280">
+                {{ HELP.expertMode }}
+              </v-tooltip>
             </v-btn>
           </v-btn-toggle>
         </div>
@@ -385,15 +418,17 @@
         <div class="tree-toolbar">
           <v-menu>
             <template #activator="{ props: menuProps }">
-              <v-btn
-                variant="text"
-                size="small"
-                :disabled="store.tree.length === 0"
-                v-bind="menuProps"
-              >
-                <v-icon color="primary" start size="18">mdi-download</v-icon>
-                Export
-              </v-btn>
+              <HelpTip :text="HELP.export">
+                <v-btn
+                  variant="text"
+                  size="small"
+                  :disabled="store.tree.length === 0"
+                  v-bind="menuProps"
+                >
+                  <v-icon color="primary" start size="18">mdi-download</v-icon>
+                  Export
+                </v-btn>
+              </HelpTip>
             </template>
             <v-list density="compact">
               <v-list-item
@@ -402,19 +437,24 @@
                 @click="download(f)"
               >
                 <v-list-item-title class="text-body-2">{{ f.toUpperCase() }}</v-list-item-title>
+                <v-tooltip activator="parent" :open-delay="HELP_DELAY_MS" location="end" max-width="280">
+                  {{ HELP.exportFormat[f] }}
+                </v-tooltip>
               </v-list-item>
             </v-list>
           </v-menu>
 
-          <v-btn
-            variant="text"
-            size="small"
-            :disabled="store.tree.length === 0"
-            @click="openShareDialog"
-          >
-            <v-icon color="primary" start size="18">mdi-share-variant</v-icon>
-            Share
-          </v-btn>
+          <HelpTip :text="HELP.share">
+            <v-btn
+              variant="text"
+              size="small"
+              :disabled="store.tree.length === 0"
+              @click="openShareDialog"
+            >
+              <v-icon color="primary" start size="18">mdi-share-variant</v-icon>
+              Share
+            </v-btn>
+          </HelpTip>
         </div>
 
         <div class="byte-grid-container" ref="bytesRef">
@@ -462,6 +502,8 @@ import MenuComponent from '@/components/MenuComponent.vue'
 import KeyLoader from '@/components/KeyLoader.vue'
 import ExtensionDialog from '@/components/ExtensionDialog.vue'
 import VerifyDialog from '@/components/VerifyDialog.vue'
+import HelpTip from '@/components/HelpTip.vue'
+import { HELP, HELP_DELAY_MS } from '@/utils/help'
 
 import type { Tab } from '@/stores/tabs'
 import type { TreeNode, CureReport, ContextMenuItem } from '@/types/editor'
