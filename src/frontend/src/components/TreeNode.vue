@@ -28,7 +28,7 @@
         {{ isExpanded ? '▼' : '▶' }}
       </span>
       <span v-if="node.tag && !simplify" class="node-tag tag" ref="tagRef">{{ node.tag[1] }}</span>
-      <span v-if="node.label" class="node-label label" ref="labelRef">{{ node.label }}</span>
+      <span v-if="node.label" class="node-label label" ref="labelRef">{{ displayLabel }}</span>
       <span v-if="node.length && !simplify" class="node-length length" ref="lengthRef">{{ node.length[1] }}</span>
       <span v-if="node.content && !expandedContent" class="node-content content" ref="contentRef">
         <span v-if="node.content[1].length > 40" @click.stop="expandedContent = true">
@@ -105,6 +105,9 @@ const lengthRef = ref<HTMLElement | null>(null)
 const contentRef = ref<HTMLElement | null>(null)
 
 const showDropZones = computed(() => store.isDragging)
+
+// Labels carry an index suffix (e.g. "version.0"); hide it in the tree view.
+const displayLabel = computed(() => props.node.label?.replace(/\.\d+$/, '') ?? '')
 
 const hasChildren = computed(() => {
   return props.node.children && props.node.children.length > 0
