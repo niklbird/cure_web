@@ -396,11 +396,30 @@
         </div>
 
         <div class="asn-tree-wrapper">
-          <div class="asn-tree" ref="treeRef">
+          <div
+            class="asn-tree"
+            ref="treeRef"
+            @mouseover.capture="onTreeHover"
+            @mouseleave="hideRowHelp(); hoveredRow = null"
+            @mousedown.capture="hideRowHelp"
+            @dragstart.capture="hideRowHelp"
+          >
+            <!-- One shared hover hint for all tree rows (a tooltip per row would mount one overlay per node). Capture listeners, because TreeNode stops mouseover/dragstart from bubbling. -->
+            <v-tooltip
+              v-if="hoveredRow"
+              v-model="showRowHelp"
+              :target="hoveredRow"
+              :open-on-hover="false"
+              location="top start"
+              max-width="280"
+            >
+              {{ HELP.treeNode }}
+            </v-tooltip>
             <TreeNodeComponent
               v-if="store.tree.length > 0"
               :node="findRoot()"
               @rightclick="(x: number, y: number, id: number) => openMenu(x, y, id)"
+              @edit="(id: number) => editNode(id)"
               :simplify="simplifiedTree"
             />
             <v-alert v-else-if="store.parseError" type="error" variant="tonal" class="ma-4">
@@ -988,6 +1007,36 @@ function openMenu(x: number, y: number, id: number): void {
   activeNode.value = store.getNodeFromId(id)
 }
 
+// Hover help for tree rows: shown after HELP_DELAY_MS on the row under the pointer
+const hoveredRow = ref<HTMLElement | null>(null)
+const showRowHelp = ref(false)
+let rowHelpTimer: ReturnType<typeof setTimeout> | undefined
+
+function onTreeHover(event: MouseEvent): void {
+  const row = (event.target as HTMLElement).closest<HTMLElement>('.node-header')
+  if (row === hoveredRow.value) return
+  hideRowHelp()
+  hoveredRow.value = row
+  if (row && !store.isDragging) {
+    rowHelpTimer = setTimeout(() => { showRowHelp.value = true }, HELP_DELAY_MS)
+  }
+}
+
+function hideRowHelp(): void {
+  clearTimeout(rowHelpTimer)
+  showRowHelp.value = false
+}
+
+/** Double-click on a tree row: select the node and open the same "Edit Node" dialog as the context menu. */
+function editNode(id: number): void {
+  const node = store.getNodeFromId(id)
+  if (!node) return
+  hideRowHelp()
+  store.elementLocked(id) // keep the row selected while its dialog is open
+  activeNode.value = node
+  showElementMenu.value = true
+}
+
 function dec2hex(i: number): string {
   return (i + 0x10000).toString(16).substr(-2).toUpperCase()
 }
@@ -1189,6 +1238,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearTimeout(rowHelpTimer)
   window.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('hashchange', handleHashChange)   // NEU
   if (urlSyncTimer) clearTimeout(urlSyncTimer)                 // NEU

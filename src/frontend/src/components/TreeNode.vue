@@ -21,6 +21,7 @@
         'sub-highlighted': isSubHighlighted
         }"
       @click="onHeaderClick"
+      @dblclick.stop="onHeaderDblClick"
       @dragover.prevent="(event: DragEvent) => onDragOver(event, node.children.length)"
       @dragleave="onDragLeave"
     >
@@ -57,6 +58,7 @@
           :node="store.getNodeFromId(child)"
           :simplify="simplify"
           @rightclick="(x: number, y: number, id: number) => emit('rightclick', x, y, id)"
+          @edit="(id: number) => emit('edit', id)"
         />
         <div
           v-if="showDropZones && (index < node.children.length - 1 || isDragOverSelf(node.children.length))"
@@ -94,6 +96,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   rightclick: [x: number, y: number, id: number]
+  edit: [id: number]
 }>()
 
 const expandedContent = ref(false)
@@ -149,6 +152,13 @@ function handleTouchEnd(_event: TouchEvent): void {
 function onHeaderClick(event: MouseEvent): void {
   event.stopPropagation() // keeps this click from reaching any future "click outside" listener
   store.elementLocked(store.locked === props.node.id ? -1 : props.node.id)
+}
+
+// Double-click opens the existing "Edit Node" dialog (handled in EditorView)
+function onHeaderDblClick(event: MouseEvent): void {
+  event.preventDefault()
+  window.getSelection()?.removeAllRanges() // a double-click would otherwise select the word under the pointer
+  emit('edit', props.node.id)
 }
 
 function onDragStart(event: DragEvent): void {

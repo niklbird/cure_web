@@ -24,5 +24,6 @@ export const HELP = {
     json: 'Download the parsed tree as JSON.',
     repository: 'Download the object as an RPKI repository archive (.tar.gz).',
   } as Record<string, string>,
+  treeNode: 'Double-click to edit this node. Right-click for more options.',
   share: 'Get a link that opens this object in CURE for someone else.',
 } as const
