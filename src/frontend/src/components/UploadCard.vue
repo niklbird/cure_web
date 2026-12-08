@@ -83,6 +83,11 @@
         color="primary"
         class="upload-tabs"
       >
+        <v-tab value="fetch" class="tab-item">
+          <v-icon start>mdi-web</v-icon>
+          Fetch
+        </v-tab>
+
         <v-tab value="file" class="tab-item">
           <v-icon start>mdi-file-upload-outline</v-icon>
           File
@@ -102,6 +107,39 @@
       <v-divider />
 
       <v-window v-model="activeTab" class="tab-content">
+        <!-- Fetch Tab: TLS server certificate of a URL -->
+        <v-window-item value="fetch">
+          <div class="paste-zone">
+            <v-text-field
+              v-model="fetchUrl"
+              variant="outlined"
+              label="Website URL"
+              placeholder="https://example.com"
+              prepend-inner-icon="mdi-lock-outline"
+              hide-details
+              :disabled="fetching"
+              @keyup.enter="handleFetch"
+            />
+
+            <v-btn
+              color="primary"
+              variant="flat"
+              block
+              class="mt-4"
+              :loading="fetching"
+              :disabled="!fetchUrl.trim()"
+              @click="handleFetch"
+            >
+              <v-icon start>mdi-download-network-outline</v-icon>
+              Fetch Certificate
+            </v-btn>
+
+            <p class="examples-hint">
+              Loads the TLS certificate the server presents
+            </p>
+          </div>
+        </v-window-item>
+
         <!-- File Upload Tab -->
         <v-window-item value="file">
           <div
@@ -245,6 +283,7 @@
 import { computed, ref } from 'vue'
 import { useTabsStore } from '@/stores/tabs'
 import { deriveTabName } from '@/utils/naming'
+import { detectBase } from '@/plugins/router'
 
 interface ExampleDef {
   type: string
@@ -285,6 +324,10 @@ const data = ref<string | null>(null)
 const file = ref<File | null>(null)
 
 const pastedContent = ref('')
+const fetchUrl = ref('')
+const fetching = ref(false)
+// Tab name for fetched certificates (host name)
+const fetchedName = ref('')
 const dragOver = ref(false)
 
 const dialog = ref(false)
@@ -382,7 +425,7 @@ async function open(newTab: boolean): Promise<void> {
   dialog.value = false
 
   // Capture before clearFile() resets it
-  const providedName = fileName.value
+  const providedName = fileName.value || fetchedName.value
 
   if (newTab) {
     store.addTab(providedName || 'Unnamed')
@@ -628,6 +671,44 @@ function handlePastedContent(): void {
   pastedContent.value = ''
 }
 
+// Asks the tls-fetch helper service for the server's certificate chain and
+// loads the server (leaf) certificate like an uploaded DER file.
+async function handleFetch(): Promise<void> {
+  const url = fetchUrl.value.trim()
+  if (!url || fetching.value) return
+
+  fetching.value = true
+  try {
+    const response = await fetch(
+      `${detectBase()}api/tls-cert?url=${encodeURIComponent(url)}`
+    )
+    const body = await response.json().catch(() => null)
+
+    if (!response.ok || !body?.chain?.length) {
+      showError(body?.error ?? 'The certificate service is not reachable.')
+      return
+    }
+
+    const der = Uint8Array.from(atob(body.chain[0].der), c => c.charCodeAt(0))
+    data.value = bytesToHex(der)
+    file.value = null
+    fetchedName.value = body.host
+
+    if (store.tabs.length === 0) {
+      open(true)
+    } else {
+      dialog.value = true
+    }
+
+    fetchUrl.value = ''
+  } catch (error) {
+    console.error('Failed to fetch certificate:', error)
+    showError('The certificate service is not reachable.')
+  } finally {
+    fetching.value = false
+  }
+}
+
 function normalizePastedContent(
   content: string
 ): string {
@@ -643,6 +724,7 @@ function normalizePastedContent(
 
 function clearFile(): void {
   file.value = null
+  fetchedName.value = ''
   data.value = null
   reportData.value = null
   reportDialog.value = false
