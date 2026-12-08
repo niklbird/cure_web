@@ -23,6 +23,9 @@
                 >
                     ABOUT
                 </v-btn>
+                <HelpTip :text="HELP.feedback">
+                    <v-btn icon="mdi-message-draw" density="comfortable" elevation="0" @click="feedback = true" />
+                </HelpTip>
             </div>
 
             <v-btn
@@ -46,8 +49,11 @@
                     title="ABOUT"
                     @click="drawer = false"
                 ></v-list-item>
+                <v-list-item title="FEEDBACK" @click="drawer = false; feedback = true"></v-list-item>
             </v-list>
         </v-navigation-drawer>
+
+        <FeedbackDialog v-model="feedback" />
 
         <v-main>
             <router-view />
@@ -60,20 +66,25 @@ import logo from "./assets/logo.png"
 import logodark from "./assets/logodark.png"
 import { useDisplay } from 'vuetify'
 import init from '@/rust/cure_web.js'
+import HelpTip from '@/components/HelpTip.vue'
+import FeedbackDialog from '@/components/FeedbackDialog.vue'
+import { HELP } from '@/utils/help'
 
 
 export default {
+    components: { HelpTip, FeedbackDialog },
     setup() {
         const { mobile } = useDisplay()
         init()
 
-        return { isMobile: mobile }
+        return { isMobile: mobile, HELP }
     },
     data() {
         return {
             logoLight: logo,
             logoDark: logodark,
             drawer: false,
+            feedback: false,
             mode: "light"
         };
     },
