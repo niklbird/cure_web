@@ -14,6 +14,12 @@ server {
         application/wasm wasm;
     }
 
+    # ── TLS certificate fetch helper (Fetch tab) ─────────────────────────
+    location ^~ ${APP_BASE_PATH}/api/tls-cert {
+        proxy_pass http://tls-fetch:8090/api/tls-cert;
+        proxy_read_timeout 15s;
+    }
+
     # SPA fallback — any path that doesn't match a file gets index.html
     location ${APP_BASE_PATH}/ {
         alias /usr/share/nginx/html/app/;

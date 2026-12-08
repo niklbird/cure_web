@@ -3,7 +3,7 @@ import EditorView from '../views/EditorView.vue';
 import AboutView from '../views/AboutView.vue';
 
 // Detects directory with actual source of the app to fix web reload issue etc
-function detectBase() {
+export function detectBase() {
   const scripts = document.getElementsByTagName('script');
   for (const script of scripts) {
     const match = script.src && script.src.match(/^(.*\/)js\/app(?:\.[^/]+)?\.js(?:\?.*)?$/);

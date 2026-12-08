@@ -19,6 +19,13 @@ services:
       - wasm-output:/wasm-input:ro
       - frontend-dist:/output
 
+  # ─── TLS certificate fetch helper for the "Fetch" tab ─────────────────
+  tls-fetch:
+    build:
+      context: tls-fetch
+      dockerfile: Dockerfile
+    restart: unless-stopped
+
   # ─── Nginx serves SPA ──────────────────────────────────────────────────
   nginx:
     build:
@@ -27,6 +34,8 @@ services:
     depends_on:
       frontend:
         condition: service_completed_successfully
+      tls-fetch:
+        condition: service_started
     ports:
       - "${APP_PORT:-8080}:80"
     volumes:
