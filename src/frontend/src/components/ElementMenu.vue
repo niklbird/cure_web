@@ -266,12 +266,20 @@ const isBoolean = computed(() => numericTag.value === 1)
 const isInteger = computed(() => numericTag.value === 2 || numericTag.value === 10)
 const isOid = computed(() => numericTag.value === 6)
 
-/** Constructed types (SEQUENCE / SET), NULL and context tags carry no direct content. */
+/**
+ * Constructed types (SEQUENCE / SET), NULL and context tags carry no direct content.
+ * A tag without an entry in ASN1_TYPES (e.g. [7], [APPLICATION 1], private tags) has content
+ * unless it is a container: it already has children, or (when adding) its constructed bit is set.
+ */
 const hasContent = computed(() => {
   const t = numericTag.value
   if (t == null) return false
   if (t === 48 || t === 49 || t === 5) return false
   if (t >= 0xa0 && t <= 0xa6) return false
+  if (!currentType.value) {
+    if (props.node && Number(props.node.tag[0]) === t) return props.node.children.length === 0
+    return (t & 0x20) === 0
+  }
   return true
 })
 
@@ -438,8 +446,10 @@ function verifyContent(): boolean {
     content.value = content.value.split(' - ')[0].trim()
   }
 
+  // Tags without an entry in ASN1_TYPES (context specific, application, private, ...) have no
+  // rules here: hand the content to the backend, which takes "0x.." hex or stores text as typed.
   const typeEntry = types[tag.value]
-  if (!typeEntry) return false
+  if (!typeEntry) return true
 
   if (typeEntry.rules(content.value)) return true
 
@@ -475,13 +485,21 @@ function changeNode(): void {
   if (!verifyContent()) return
   if (!props.node) return
 
-  store.nodeChanged({
-    tab: store.currentTab,
-    id: props.node.id,
-    tag: numericTag.value,
-    length: length.value !== props.node.length[0] ? length.value : null,
-    content: content.value
-  })
+  // Only touch tag/length/content when one of them changed: a label-only edit must not
+  // re-encode the node (for an unknown container tag that would turn it into a plain TLV).
+  const newLength = length.value !== props.node.length[0] ? length.value : null
+  const newContent = hasContent.value ? (content.value ?? '') : ''
+  const tagChanged = numericTag.value !== Number(props.node.tag[0])
+  const contentChanged = hasContent.value && newContent !== (props.node.content[2] ?? '')
+  if (tagChanged || newLength != null || contentChanged) {
+    store.nodeChanged({
+      tab: store.currentTab,
+      id: props.node.id,
+      tag: numericTag.value,
+      length: newLength,
+      content: newContent
+    })
+  }
 
   if (props.node.label !== label.value) {
     store.nodeUpdated({
