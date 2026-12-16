@@ -15,7 +15,7 @@ export const HELP = {
   tools: 'Advanced tools for editing the object.',
   keyLoader: 'Load a key file (PEM or DER) and insert its bytes into the selected node or the public key field.',
   addExtension: 'Add an X.509 extension to the certificate.',
-  simpleMode: 'Simple view: Shorter name tags and the most common tools.',
+  simpleMode: 'Simple view: The values as a flat list and the most common tools.',
   expertMode: 'Expert view: Longer name tags and all available tools.',
   export: 'Download the current object in a format of your choice.',
   exportFormat: {
