@@ -4,17 +4,12 @@
 //! digests, the CMS signature against the embedded EE certificate, self-signatures,
 //! validity periods, RFC 3779 payload containment). With a chain (certificates and,
 //! optionally, CRLs) the issuer path is built and validated up to the top of the chain.
-//!
-//! The object is read through the cure_asn1 `Tree`, so every check can point at the
-//! node it is about. Chain items are parsed with the same parser.
 
 use cure_asn1::tree_parser::Tree;
 use serde::Serialize;
 use sha1::Sha1;
 use sha2_10::{Digest, Sha256, Sha384, Sha512};
 use std::collections::HashSet;
-
-// ─── Tree view ────────────────────────────────────────────────────────────────
 
 /// A read-only snapshot of one ASN.1 element as it would be exported.
 #[derive(Clone, Debug)]
@@ -154,7 +149,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
-/// Time → milliseconds since the epoch.
+/// Time to milliseconds since the epoch.
 fn decode_time(tag: u8, c: &[u8]) -> R<i64> {
     let s = String::from_utf8_lossy(c);
     let s = s.as_ref();
@@ -213,7 +208,7 @@ fn norm_int(c: &[u8]) -> &[u8] {
     c
 }
 
-// ─── OIDs and algorithms ──────────────────────────────────────────────────────
+// OIDs and algorithms
 
 const OID_SIGNED_DATA: &str = "1.2.840.113549.1.7.2";
 const OID_CT_ATTR: &str = "1.2.840.113549.1.9.3";
@@ -235,13 +230,14 @@ const OID_IP2: &str = "1.3.6.1.5.5.7.1.28";
 const OID_AS2: &str = "1.3.6.1.5.5.7.1.29";
 const OID_ROA: &str = "1.2.840.113549.1.9.16.1.24";
 const OID_MFT: &str = "1.2.840.113549.1.9.16.1.26";
+const OID_GBR: &str = "1.2.840.113549.1.9.16.1.35";
 const OID_ASPA: &str = "1.2.840.113549.1.9.16.1.49";
 
 fn content_type_name(oid: &str) -> Option<&'static str> {
     Some(match oid {
         OID_ROA => "ROA",
         OID_MFT => "Manifest",
-        "1.2.840.113549.1.9.16.1.35" => "Ghostbusters record",
+        OID_GBR => "Ghostbusters record",
         "1.2.840.113549.1.9.16.1.48" => "Signed checklist (RSC)",
         OID_ASPA => "ASPA",
         "1.2.840.113549.1.9.16.1.50" => "Trust anchor key (TAK)",
@@ -367,7 +363,7 @@ fn verify_sig(key: &PublicKey, alg_oid: &str, data: &[u8], sig: &[u8], hash_over
     }
 }
 
-// ─── RFC 3779 resources ───────────────────────────────────────────────────────
+// RFC 3779 resources
 
 type Range = (u128, u128);
 
@@ -436,7 +432,7 @@ impl Resources {
     }
 }
 
-/// Address prefix BIT STRING → (value with missing bits set to `fill`, prefix length)
+/// Address prefix BIT STRING (value with missing bits set to `fill`, prefix length)
 fn bits_to_addr(n: &N, width: u32, fill: bool) -> R<(u128, u32)> {
     let (unused, bytes) = n.bits()?;
     let len = (bytes.len() as u32 * 8).checked_sub(unused as u32).ok_or("Invalid BIT STRING")?;
@@ -564,7 +560,7 @@ fn describe_resources(res: &Resources) -> String {
     if parts.is_empty() { "none".into() } else { parts.join("; ") }
 }
 
-// ─── Certificates, CRLs, CSRs ─────────────────────────────────────────────────
+// Certificates, CRLs, CSRs 
 
 #[derive(Clone)]
 struct Cert {
@@ -833,7 +829,7 @@ fn parse_csr(n: &N) -> R<Csr> {
     })
 }
 
-// ─── CMS SignedData ───────────────────────────────────────────────────────────
+// CMS SignedData
 
 struct Attr {
     oid: String,
@@ -1124,7 +1120,7 @@ fn check_crl_times(r: &mut Rep, what: &str, crl: &Crl, now: i64) {
     }
 }
 
-// ─── Chain validation ─────────────────────────────────────────────────────────
+// Chain validation
 
 struct Pool {
     certs: Vec<Cert>,
@@ -1314,7 +1310,7 @@ fn check_path_resources(r: &mut Rep, path: &[Cert]) -> Option<Resources> {
     parent
 }
 
-// ─── Signed object payloads ───────────────────────────────────────────────────
+// Signed object payloads
 
 fn check_against_ee(r: &mut Rep, title: &str, k: RKind, wanted: &[Range], ee: &Resources, resolved: bool, node: Option<usize>) {
     match ee.get(k) {
@@ -1427,6 +1423,44 @@ fn check_aspa(r: &mut Rep, content: &N, ee: Option<&Resources>, resolved: bool) 
         check_against_ee(r, "Customer AS within EE resources", RKind::As, &[(c, c)], ee, resolved, cust_node.id);
     }
     Ok(())
+}
+
+/// Checks the vCard against the profile in RFC 6493, section 5.
+fn check_ghostbusters(r: &mut Rep, content: &[u8]) {
+    const TITLE: &str = "Ghostbusters vCard";
+    let text = match std::str::from_utf8(content) {
+        Ok(t) => t.replace("\r\n", "\n"),
+        Err(_) => return r.fail(TITLE, "The content is not UTF-8 text.", None),
+    };
+    // A line that starts with a space or tab continues the previous one
+    let text = text.replace("\n ", "").replace("\n\t", "");
+    let lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
+    let names: Vec<String> = lines.iter().map(|l| l.split(|c| c == ':' || c == ';').next().unwrap_or("").to_ascii_uppercase()).collect();
+    let has = |n: &str| names.iter().any(|x| x == n);
+
+    let mut errors = vec![];
+    if !lines[0].eq_ignore_ascii_case("BEGIN:VCARD") || !lines[lines.len() - 1].eq_ignore_ascii_case("END:VCARD") {
+        errors.push("It must start with BEGIN:VCARD and end with END:VCARD.".to_string());
+    }
+    if !lines.get(1).map_or(false, |l| l.eq_ignore_ascii_case("VERSION:4.0")) {
+        errors.push("The second line must be VERSION:4.0.".to_string());
+    }
+    if !has("FN") {
+        errors.push("FN is missing.".to_string());
+    }
+    if !has("ADR") && !has("TEL") && !has("EMAIL") {
+        errors.push("At least one of ADR, TEL and EMAIL is required.".to_string());
+    }
+    let allowed = ["BEGIN", "VERSION", "FN", "ORG", "ADR", "TEL", "EMAIL", "END"];
+    let extra: Vec<&str> = names.iter().map(|n| n.as_str()).filter(|n| !allowed.contains(n)).collect();
+    if !extra.is_empty() {
+        errors.push(format!("Properties not allowed: {}.", extra.join(", ")));
+    }
+    if errors.is_empty() {
+        r.pass(TITLE, "Follows the RFC 6493 profile.", None)
+    } else {
+        r.fail(TITLE, errors.join(" "), None)
+    }
 }
 
 fn check_manifest(r: &mut Rep, content: &N, ee: Option<&Cert>, now: i64) -> R<()> {
@@ -1660,7 +1694,12 @@ fn verify_signed(obj: &Signed, chain: &[Vec<u8>], now: i64, out: &mut Vec<Check>
 
     // Payload
     let mut p = Rep::new("Content");
-    if let Some(ec) = &obj.e_content {
+    if obj.e_content_type == OID_GBR {
+        // The payload is vCard text, not ASN.1
+        if let Some(ec) = &obj.e_content {
+            check_ghostbusters(&mut p, ec);
+        }
+    } else if let Some(ec) = &obj.e_content {
         let content = match &obj.e_content_node {
             Some(n) => Ok(n.clone()),
             None => parse_bytes(ec),
@@ -1732,7 +1771,7 @@ fn verify_crl(crl: &Crl, chain: &[Vec<u8>], now: i64, out: &mut Vec<Check>) -> (
     (a, p.iter().map(cert_label).collect())
 }
 
-// ─── Entry point ──────────────────────────────────────────────────────────────
+// Entry point
 
 /// Verify the object in `tree`. `chain` holds DER certificates and CRLs in any order,
 /// `now_ms` is the reference time in milliseconds since the epoch.
@@ -1827,4 +1866,34 @@ pub fn decode_chain_input(data: &[u8]) -> R<Vec<Vec<u8>>> {
         return hex::decode(&compact).map(|v| vec![v]).map_err(|e| e.to_string());
     }
     Ok(vec![b64(&compact)?])
+}
+
+#[cfg(test)]
+mod ghostbusters_tests {
+    use super::*;
+
+    fn status(vcard: &str) -> (&'static str, String) {
+        let mut r = Rep::new("Content");
+        check_ghostbusters(&mut r, vcard.as_bytes());
+        (r.checks[0].status, format!("{:?}", r.checks[0].detail))
+    }
+
+    #[test]
+    fn vcard_profile() {
+        let ok = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A Very\r\n  Long Name\r\nTEL;VALUE=uri:tel:+1\r\nEND:VCARD\r\n";
+        assert_eq!(status(ok).0, "pass");
+        assert_eq!(status(&ok.replace("\r\n", "\n")).0, "pass");
+        for (bad, hint) in [
+            (ok.replace("4.0", "3.0"), "VERSION"),
+            (ok.replace("FN:", "ORG:"), "FN is missing"),
+            (ok.replace("TEL;", "ORG;"), "ADR, TEL and EMAIL"),
+            (ok.replace("END:", "N:;;;;\r\nEND:"), "not allowed: N"),
+            (ok.replace("END:VCARD\r\n", ""), "END:VCARD"),
+            (String::new(), "BEGIN:VCARD"),
+        ] {
+            let (s, detail) = status(&bad);
+            assert_eq!(s, "fail", "{bad}");
+            assert!(detail.contains(hint), "{detail}");
+        }
+    }
 }
