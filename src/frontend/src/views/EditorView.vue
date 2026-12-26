@@ -311,7 +311,8 @@
             </v-btn>
           </HelpTip>
 
-          <HelpTip :text="store.anyExpanded ? HELP.collapseAll : HELP.expandAll">
+          <!-- Simple shows a flat list, so expanding only applies to the Expert tree -->
+          <HelpTip v-if="isExpert" :text="store.anyExpanded ? HELP.collapseAll : HELP.expandAll">
             <v-btn
               variant="text"
               size="small"
@@ -415,12 +416,16 @@
             >
               {{ HELP.treeNode }}
             </v-tooltip>
+            <FlatView
+              v-if="store.tree.length > 0 && !isExpert"
+              @rightclick="(x: number, y: number, id: number) => openMenu(x, y, id)"
+              @edit="(id: number) => editNode(id)"
+            />
             <TreeNodeComponent
-              v-if="store.tree.length > 0"
+              v-else-if="store.tree.length > 0"
               :node="findRoot()"
               @rightclick="(x: number, y: number, id: number) => openMenu(x, y, id)"
               @edit="(id: number) => editNode(id)"
-              :simplify="simplifiedTree"
             />
             <v-alert v-else-if="store.parseError" type="error" variant="tonal" class="ma-4">
               {{ store.parseError.message }}
@@ -515,6 +520,7 @@ import { useTabsStore } from '@/stores/tabs'
 import axios from 'axios'
 
 import TreeNodeComponent from '@/components/TreeNode.vue'
+import FlatView from '@/components/FlatView.vue'
 import UploadCard from '@/components/UploadCard.vue'
 import ElementMenu from '@/components/ElementMenu.vue'
 import MenuComponent from '@/components/MenuComponent.vue'
@@ -553,7 +559,7 @@ const reports = ref<CureReport[]>([])
 const showReports = ref(false)
 const reportTab = ref(0)
 // ─── View mode (Simple / Expert) ─────────────────────────────────────────────
-// Simple: everyday tools only, simplified tree. Expert: advanced tools in
+// Simple: everyday tools only, flat list of values. Expert: advanced tools in
 // grouped menus (Key Loader, Add Extension, ...) and full encoding details.
 
 type ViewMode = 'simple' | 'expert'
@@ -561,8 +567,7 @@ type ViewMode = 'simple' | 'expert'
 // The page always opens in Simple mode
 const viewMode = ref<ViewMode>('simple')
 const isExpert = computed(() => viewMode.value === 'expert')
-// Expert always shows the full tree (tag & length bytes), Simple the simplified one
-const simplifiedTree = computed(() => !isExpert.value)
+// Simple shows the values as a flat list (FlatView), Expert the full tree with tag & length bytes
 
 watch(viewMode, mode => {
   if (mode === 'simple') {

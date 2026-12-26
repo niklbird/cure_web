@@ -403,9 +403,9 @@ function confirmTime(): void {
   } else if (typeName === 'DATE-TIME') {
     content.value = m.format('YYYY-MM-DDTHH:mm:ss')
   } else if (typeName === 'GeneralizedTime') {
-    content.value = m.format('YYYYMMDDHHmmss')
+    content.value = m.utc().format('YYYYMMDDHHmmss[Z]')
   } else if (typeName === 'UTCTime') {
-    content.value = m.format('YYMMDDHHmmssZ')
+    content.value = m.utc().format('YYMMDDHHmmss[Z]')
   } else if (typeName === 'DURATION') {
     const years = m.years()
     const months = m.months()
@@ -434,6 +434,13 @@ function confirmTime(): void {
 function verifyContent(): boolean {
   if (content.value === '' || content.value === null) return true
   if (tag.value === null) return false
+
+  // Nothing to check when only the label or length is edited
+  if (
+    props.node &&
+    numericTag.value === Number(props.node.tag[0]) &&
+    content.value === props.node.content[2]
+  ) return true
 
   // Types without direct content never need validation
   if (!hasContent.value) return true

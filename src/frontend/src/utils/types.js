@@ -7,6 +7,19 @@
 // for example, the BIT STRING type is often used to represent IP addresses, the user of the app can enter an IP address and
 // the transform function will convert it to a valid ASN.1 BIT STRING value.
 
+/**
+ * The notation times are shown and pre-filled in, e.g. "2035-06-04 11:04:38 UTC". The backend
+ * converts it to the encoded form. Rejects dates that do not exist, such as 2035-02-30.
+ */
+function isDisplayTime(value, minYear = 0, maxYear = 9999) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})[ T]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?( ?UTC|Z)?$/.exec(value.trim());
+    if (!m) return false;
+    const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    return date.getUTCMonth() === month - 1 && date.getUTCDate() === day && year >= minYear && year <= maxYear;
+}
+
 export const ASN1_TYPES = {
     1: {
         name: "BOOLEAN",
@@ -397,6 +410,8 @@ export const ASN1_TYPES = {
     23: {
         name: "UTCTime",
         rules: (value) => {
+            // UTCTime has a two-digit year, which stands for 1950-2049
+            if (isDisplayTime(value, 1950, 2049)) return true;
             // Matches "YYMMDDhhmm[ss]Z" or "YYMMDDhhmm[ss](+|-)hhmm"
             return /^(\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])([01]\d|2[0-3])([0-5]\d)([0-5]\d)?(Z|[+-](0\d|1[0-3]):?[0-5]\d)$/.test(value);
         },
@@ -422,6 +437,7 @@ export const ASN1_TYPES = {
     24: {
         name: "GeneralizedTime",
         rules: (value) => {
+            if (isDisplayTime(value)) return true;
             // Matches "YYYYMMDDHH[MM[SS[.fff]]]" optionally followed by "Z" or "+/-hhmm"
             return /^(\d{4})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])([01]\d|2[0-3])([0-5]\d)?([0-5]\d(\.\d{1,3})?)?(Z|[+-](0\d|1[0-3])[0-5]\d)?$/.test(value);
         },
